@@ -83,6 +83,37 @@ class TestEmptyInput:
 class TestSuccessfulProcessing:
     """Tests for successful document processing."""
 
+    @pytest.mark.parametrize(
+        ("keywords", "expected_mode"),
+        [
+            ("test, draft, sample", "draft"),
+            ("test, DRAFT, sample", "draft"),
+            ("test, sample", "live"),
+        ],
+    )
+    def test_article_new_payload_sets_knowledge_mode_for_draft_tag(self, mock_session, sample_doc, keywords, expected_mode):
+        """Test that knowledge_mode is live by default and draft when tags include draft."""
+        step, mock_sess = mock_session
+
+        sample_doc.keywords = keywords
+
+        chunk_response = MagicMock()
+        chunk_response.json.return_value = {"chunks": ["chunk1"]}
+        chunk_response.raise_for_status = MagicMock()
+
+        article_response = MagicMock()
+        article_response.json.return_value = {"article_id": 123}
+        article_response.raise_for_status = MagicMock()
+
+        mock_sess.post.side_effect = [chunk_response, article_response]
+
+        result = step.run([sample_doc])
+
+        assert result == [sample_doc]
+        article_payload = mock_sess.post.call_args_list[1].kwargs["json"]
+        assert next(iter(article_payload)) == "knowledge_mode"
+        assert article_payload["knowledge_mode"] == expected_mode
+
     def test_single_document_success_returns_input(self, mock_session, sample_doc):
         """Test that a successfully processed document is returned unchanged."""
         step, mock_sess = mock_session
