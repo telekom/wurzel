@@ -159,7 +159,7 @@ def test_embed_retries_transient_failure(retry_wait, failure):
         assert client.embed_query("text") == [1.0, 2.0]
 
     assert [request.json() for request in embed.request_history] == [{"inputs": "text", "normalize": False}] * 2
-    assert embed.last_request.timeout[1] == 60.0
+    assert embed.last_request.timeout[1] == 10.0
     retry_wait.assert_called_once_with(0.125)
 
 

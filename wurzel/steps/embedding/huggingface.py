@@ -79,7 +79,7 @@ class HuggingFaceInferenceAPIEmbeddings(Embeddings):
     _normalize: bool = False
 
     @validate_call
-    def __init__(self, url: Url, normalize: bool = False, *, read_timeout_seconds: ReadTimeoutSeconds = 60.0):
+    def __init__(self, url: Url, normalize: bool = False, *, read_timeout_seconds: ReadTimeoutSeconds = 10.0):
         self._normalize = normalize
         self._read_timeout = read_timeout_seconds
         self.embedding_url = _url_with_path(url, "embed")
@@ -213,7 +213,7 @@ class PrefixedAPIEmbeddings(HuggingFaceInferenceAPIEmbeddings):
     prefix_mapping: dict[RegexPattern, str]
 
     @validate_call
-    def __init__(self, url: Url, prefix_mapping: dict[RegexPattern, str], *, read_timeout_seconds: ReadTimeoutSeconds = 60.0):
+    def __init__(self, url: Url, prefix_mapping: dict[RegexPattern, str], *, read_timeout_seconds: ReadTimeoutSeconds = 10.0):
         super().__init__(url, read_timeout_seconds=read_timeout_seconds)
         self.prefix_mapping = prefix_mapping
         self.update_prefix()

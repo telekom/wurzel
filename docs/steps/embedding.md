@@ -4,7 +4,7 @@ name: Embedding
 ---
 
 
-The embedding client waits up to 60 seconds for response data, including time
+The embedding client waits up to 10 seconds for response data, including time
 spent waiting in the server queue. Set `EMBEDDINGSTEP__READ_TIMEOUT_SECONDS`
 to adjust this for `EmbeddingStep`. Use the corresponding prefix for other
 embedding steps. The server may still be computing the embedding after a read
