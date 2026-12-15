@@ -84,7 +84,7 @@ class BaseEmbeddingStep(TypedStep[EmbeddingSettings, list[MarkdownDataContract],
             An instance of the Embeddings class.
 
         """
-        return PrefixedAPIEmbeddings(self.settings.API, self.settings.PREFIX_MAP)
+        return PrefixedAPIEmbeddings(self.settings.API, self.settings.PREFIX_MAP, read_timeout_seconds=self.settings.READ_TIMEOUT_SECONDS)
 
     def log_statistics(self, series: np.ndarray, name: str):
         """Log descriptive statistics for all documents.
