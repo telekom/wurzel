@@ -5,14 +5,18 @@
 """contains Embedding Manager."""
 
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from json.decoder import JSONDecodeError
 from logging import getLogger
+from random import uniform
 from re import Pattern as RegexPattern
-from typing import Literal
+from time import monotonic, sleep
+from typing import Annotated, Literal
 
 import requests
 from langchain_core.embeddings import Embeddings
-from pydantic import validate_call
+from pydantic import Field, validate_call
 from pydantic_core import Url
 
 from wurzel.exceptions import (
@@ -22,6 +26,27 @@ from wurzel.exceptions import (
 )
 
 log = getLogger(__name__)
+
+_RETRYABLE_STATUS_CODES = {429, 502, 503}
+_RETRY_BACKOFF = (0.25, 0.5)
+_RETRY_BUDGET = 15.0
+
+ReadTimeoutSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+
+def _retry_after_seconds(value: str | None) -> float | None:
+    """Parse the server's Retry-After delay or HTTP date."""
+    if value is None:
+        return None
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        retry_at = parsedate_to_datetime(value)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(0.0, (retry_at - datetime.now(UTC)).total_seconds())
+    except (ValueError, OverflowError):
+        return None
 
 
 @validate_call
@@ -54,8 +79,9 @@ class HuggingFaceInferenceAPIEmbeddings(Embeddings):
     _normalize: bool = False
 
     @validate_call
-    def __init__(self, url: Url, normalize: bool = False):
+    def __init__(self, url: Url, normalize: bool = False, *, read_timeout_seconds: ReadTimeoutSeconds = 10.0):
         self._normalize = normalize
+        self._read_timeout = read_timeout_seconds
         self.embedding_url = _url_with_path(url, "embed")
         self.info_url = _url_with_path(url, "info")
         self._last_model = None
@@ -99,20 +125,47 @@ class HuggingFaceInferenceAPIEmbeddings(Embeddings):
             dict: parsed response
 
         """
+        deadline = monotonic() + _RETRY_BUDGET
+        connect_timeout: float = self._timeout
+        backoffs = iter(_RETRY_BACKOFF)
+        while True:
+            cause = None
+            retry_after = None
+            try:
+                response = requests.request(method, str(url), json=json_body, timeout=(connect_timeout, self._read_timeout))
+            except requests.exceptions.ConnectTimeout as err:
+                cause = err
+                message = f"connection timed out after {connect_timeout} seconds"
+            except requests.exceptions.Timeout as err:
+                # TEI may still be processing the request when the client stops waiting.
+                raise EmbeddingAPIException(f"response timed out after {self._read_timeout} seconds") from err
+            except requests.ConnectionError as err:
+                # Requests can wrap a response-body read timeout in ConnectionError.
+                raise EmbeddingAPIException("Connection Error") from err
+            else:
+                if response.status_code == 200:
+                    break
+                message = f"failed, invalid status_code {response.status_code}"
+                if response.status_code not in _RETRYABLE_STATUS_CODES:
+                    raise EmbeddingAPIException(message)
+                retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
+
+            backoff = next(backoffs, None)
+            if backoff is None:
+                raise EmbeddingAPIException(message) from cause
+            delay = (retry_after or 0.0) + uniform(0, backoff)
+            if delay >= deadline - monotonic():
+                raise EmbeddingAPIException(message) from cause
+            log.debug("Retrying embedding API %s in %.2fs (%s)", method.upper(), delay, message)
+            sleep(delay)
+            connect_timeout = min(self._timeout, deadline - monotonic())
+            if connect_timeout <= 0:
+                raise EmbeddingAPIException(message) from cause
+
         try:
-            response = requests.request(method, str(url), json=json_body, timeout=self._timeout)
-        except (requests.exceptions.ConnectTimeout, requests.exceptions.Timeout) as err:
-            raise EmbeddingAPIException(f"timed out after {self._timeout}") from err
-        except requests.ConnectionError as err:
-            raise EmbeddingAPIException("Connection Error") from err
-        if response.status_code != 200:
-            raise EmbeddingAPIException(f"failed, invalid status_code {response.status_code}")
-        try:
-            resp_dict = response.json()
+            return response.json()
         except JSONDecodeError as err:
             raise EmbeddingAPIException(f"failed due to invalid json {response.content}") from err
-
-        return resp_dict
 
     def _request_embed_query(self, text: str) -> dict:
         return self.__make_request(
@@ -160,8 +213,8 @@ class PrefixedAPIEmbeddings(HuggingFaceInferenceAPIEmbeddings):
     prefix_mapping: dict[RegexPattern, str]
 
     @validate_call
-    def __init__(self, url: Url, prefix_mapping: dict[RegexPattern, str]):
-        super().__init__(url)
+    def __init__(self, url: Url, prefix_mapping: dict[RegexPattern, str], *, read_timeout_seconds: ReadTimeoutSeconds = 10.0):
+        super().__init__(url, read_timeout_seconds=read_timeout_seconds)
         self.prefix_mapping = prefix_mapping
         self.update_prefix()
         self._on_model_change = self.update_prefix

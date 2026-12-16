@@ -17,6 +17,7 @@ class EmbeddingSettings(SplitterSettings):
 
     Attributes:
         API (Url): The API endpoint for embedding operations.
+        READ_TIMEOUT_SECONDS (float): Seconds to wait for an embedding API response. Defaults to 10.
         NORMALIZE (bool): A flag indicating whether to normalize embeddings. Defaults to False.
         BATCH_SIZE (int): The batch size for processing embeddings. Must be greater than 0. Defaults to 100.
         TOKEN_COUNT_MIN (int): The minimum token count for processing. Must be greater than 0. Defaults to 1.
@@ -47,6 +48,7 @@ class EmbeddingSettings(SplitterSettings):
         return handler(new_dict)
 
     API: Url
+    READ_TIMEOUT_SECONDS: float = Field(10.0, gt=0, allow_inf_nan=False)
     NORMALIZE: bool = False
     BATCH_SIZE: int = Field(100, gt=0)
     TOKEN_COUNT_MIN: int = Field(1, gt=0)
