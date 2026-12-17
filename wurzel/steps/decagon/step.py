@@ -80,16 +80,19 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
             "original_url": doc.url,
         }
 
-        return self._post(
-            "/article/new",
-            {
-                "content": chunk,
-                "source": self.settings.SOURCE,
-                "tags": tags,
-                "source_url": doc.url,
-                "article_metadata": metadata,
-            },
-        )
+        payload: dict[str, Any] = {
+            "knowledge_mode": "live",
+            "content": chunk,
+            "source": self.settings.SOURCE,
+            "tags": tags,
+            "source_url": doc.url,
+            "article_metadata": metadata,
+        }
+
+        if any(tag.lower() == "draft" for tag in tags):
+            payload["knowledge_mode"] = "draft"
+
+        return self._post("/article/new", payload)
 
     def _extract_title(self, doc: MarkdownDataContract) -> str:
         """Extract title from metadata, heading, URL, or content."""

@@ -9,6 +9,8 @@ repos:
     rev: v0.23
     hooks:
       - id: validate-pyproject
+        always_run: true
+        pass_filenames: false
 
   - repo: https://github.com/Yelp/detect-secrets
     rev: v1.5.0
@@ -46,22 +48,19 @@ repos:
         args: [ --fix ]
 
 
-
-  - repo: https://github.com/PyCQA/pylint
-    rev: v3.3.7
-    hooks:
-      - id: pylint
-        entry: pylint
-        files: ^wurzel/
-        language: system
-        args: ["--enable","spelling"]
-
-
   - repo: local
     hooks:
+      - id: pylint
+        name: pylint
+        entry: uv run pylint
+        language: system
+        args: ["--enable", "spelling"]
+        files: ^wurzel/
+        types: [python]
+
       - id: ty
         name: ty (type checker)
-        entry: ty
+        entry: uv run ty
         args: [check, wurzel]
         language: system
         files: ^wurzel/
