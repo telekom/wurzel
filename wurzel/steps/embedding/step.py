@@ -242,7 +242,8 @@ class BaseEmbeddingStep(TypedStep[EmbeddingSettings, list[MarkdownDataContract],
         """
         if len(inpt) == 0:
             log.info("Got empty result in Embedding - Skipping")
-            return DataFrame[EmbeddingResult]([])
+            # An empty frame still needs the contract's columns to pass schema validation.
+            return DataFrame[EmbeddingResult](columns=list(EmbeddingResult.to_schema().columns))
 
         preprocessed_inputs = self.preprocess_inputs(inpt)
 
