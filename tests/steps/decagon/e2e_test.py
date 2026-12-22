@@ -372,3 +372,60 @@ class TestFinalize:
             step = DecagonKnowledgeBaseStep()
             step.finalize()  # should not raise
             mock_session_cls.assert_not_called()
+
+
+def _ok_response(payload: dict) -> MagicMock:
+    response = MagicMock()
+    response.json.return_value = payload
+    return response
+
+
+@pytest.fixture
+def two_key_step(decagon_env):
+    """Create a step with primary and secondary API key and one mocked session per key."""
+    decagon_env.set("API_KEY_OREO", "secondary-api-key")
+    primary, secondary = MagicMock(), MagicMock()
+    with patch("wurzel.steps.decagon.step.requests.Session", side_effect=[primary, secondary]):
+        step = DecagonKnowledgeBaseStep()
+        yield step, primary, secondary
+        step.finalize()
+
+
+class TestSecondaryApiKey:
+    """Tests for the optional second push with API_KEY_OREO."""
+
+    def test_sessions_use_their_own_key(self, two_key_step):
+        _, primary, secondary = two_key_step
+        assert "Bearer test-api-key" == primary.headers.update.call_args[0][0]["Authorization"]
+        assert "Bearer secondary-api-key" == secondary.headers.update.call_args[0][0]["Authorization"]
+
+    def test_no_secondary_session_without_secondary_key(self, mock_session):
+        step, _ = mock_session
+        assert step._secondary_session is None
+
+    def test_documents_are_pushed_with_both_keys(self, two_key_step, sample_doc):
+        step, primary, secondary = two_key_step
+        for session in (primary, secondary):
+            session.post.side_effect = [_ok_response({"chunks": ["c1", "c2"]}), _ok_response({}), _ok_response({})]
+
+        result = step.run([sample_doc])
+
+        assert result == [sample_doc]
+        assert primary.post.call_count == 3  # 1x chunks + 2x article/new
+        assert secondary.post.call_count == 3
+
+    def test_secondary_is_still_pushed_when_primary_fails(self, two_key_step, sample_doc):
+        step, primary, secondary = two_key_step
+        primary.post.side_effect = requests.exceptions.ConnectionError("down")
+        secondary.post.side_effect = [_ok_response({"chunks": ["c1"]}), _ok_response({})]
+
+        with pytest.raises(StepFailed, match=r"primary key"):
+            step.run([sample_doc])
+
+        assert secondary.post.call_count == 2
+
+    def test_finalize_closes_both_sessions(self, two_key_step):
+        step, primary, secondary = two_key_step
+        step.finalize()
+        primary.close.assert_called_once()
+        secondary.close.assert_called_once()
