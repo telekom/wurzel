@@ -14,11 +14,14 @@ from wurzel.utils import HAS_LANGCHAIN_CORE, HAS_REQUESTS, HAS_SPACY, HAS_TIKTOK
 if not HAS_LANGCHAIN_CORE or not HAS_REQUESTS or not HAS_SPACY or not HAS_TIKTOKEN:
     pytest.skip("Embedding dependencies (langchain-core, requests, spacy, tiktoken) are not available", allow_module_level=True)
 
+from pandera.typing import DataFrame
+
 from wurzel.exceptions import StepFailed
 from wurzel.executors import BaseStepExecutor
 
 # Local application/library specific imports
 from wurzel.steps import EmbeddingStep
+from wurzel.steps.data import EmbeddingResult
 from wurzel.steps.embedding.huggingface import HuggingFaceInferenceAPIEmbeddings
 from wurzel.steps.embedding.step_multivector import EmbeddingMultiVectorStep
 
@@ -55,6 +58,26 @@ def test_embedding_step(mock_embedding, default_embedding_data, env, splitter_to
 
     assert len(step_output) == 11, "Step outputs have wrong count."
     assert step_report.results == 11, "Step report has wrong count of outputs."
+
+
+def test_embedding_step_empty_input(mock_embedding, tmp_path, env):
+    """An empty input list yields an empty result that still matches the EmbeddingResult contract."""
+    env.set("EMBEDDINGSTEP__API", "https://example-embedding.com/embed")
+    EmbeddingStep._select_embedding = mock_embedding
+    input_folder = tmp_path / "input"
+    input_folder.mkdir()
+    (input_folder / "empty.json").write_text("[]", encoding="utf-8")
+    output_folder = tmp_path / "out"
+
+    step_output, step_report = BaseStepExecutor().execute_step(EmbeddingStep, [input_folder], output_folder)[0]
+
+    assert step_output.empty
+    assert step_report.results == 0
+    assert set(EmbeddingResult.to_schema().columns) <= set(step_output.columns)
+    # the stored output can be loaded again by the next step
+    (stored,) = output_folder.glob("*.csv")
+    reloaded = EmbeddingResult.load_from_path(stored, DataFrame[EmbeddingResult])
+    assert reloaded.empty
 
 
 def test_mutlivector_embedding_step(mock_embedding, tmp_path, env):

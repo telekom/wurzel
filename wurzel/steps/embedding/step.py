@@ -13,6 +13,7 @@ from logging import getLogger
 from typing import TypedDict
 
 import numpy as np
+import pandas as pd
 from markdown import Markdown
 from pandera.typing import DataFrame
 from tqdm.auto import tqdm
@@ -242,7 +243,8 @@ class BaseEmbeddingStep(TypedStep[EmbeddingSettings, list[MarkdownDataContract],
         """
         if len(inpt) == 0:
             log.info("Got empty result in Embedding - Skipping")
-            return DataFrame[EmbeddingResult]([])
+            # An empty frame still needs the contract's columns to pass schema validation.
+            return DataFrame[EmbeddingResult](columns=pd.Index(list(EmbeddingResult.to_schema().columns)))
 
         preprocessed_inputs = self.preprocess_inputs(inpt)
 
