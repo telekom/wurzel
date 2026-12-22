@@ -31,7 +31,7 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
     Environment Variables:
         DECAGONKBSTEP__API_URL: Base URL for the Decagon API
         DECAGONKBSTEP__API_KEY: API key for authentication (required when PUSH_ENABLED is True)
-        DECAGONKBSTEP__API_KEY_OREO: Optional second API key; if set, all documents are pushed a second time with it
+        DECAGONKBSTEP__SECONDARY_API_KEY: Optional second API key; if set, all documents are pushed a second time with it
         DECAGONKBSTEP__SOURCE: Source label for articles (default: "Wurzel")
         DECAGONKBSTEP__TIMEOUT: Request timeout in seconds (default: 120)
         DECAGONKBSTEP__PUSH_ENABLED: Whether to push to Decagon (default: True)
@@ -45,8 +45,8 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
             if self.settings.API_KEY is None:
                 raise ValueError("API_KEY is required when PUSH_ENABLED is True")
             self._session = self._build_session(self.settings.API_KEY.get_secret_value())
-            if self.settings.API_KEY_OREO is not None:
-                self._secondary_session = self._build_session(self.settings.API_KEY_OREO.get_secret_value())
+            if self.settings.SECONDARY_API_KEY is not None:
+                self._secondary_session = self._build_session(self.settings.SECONDARY_API_KEY.get_secret_value())
 
     @staticmethod
     def _build_session(api_key: str) -> requests.Session:
@@ -149,7 +149,7 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
 
         targets = [("primary", self._session)]
         if self._secondary_session is not None:
-            targets.append(("oreo", self._secondary_session))
+            targets.append(("secondary", self._secondary_session))
 
         # Push to every target even if an earlier one failed, then raise once at the end.
         failed_targets = []

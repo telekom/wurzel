@@ -17,7 +17,7 @@ class DecagonSettings(Settings):
     Attributes:
         API_URL: Base URL for the Decagon API.
         API_KEY: API key for authentication (required when PUSH_ENABLED is True).
-        API_KEY_OREO: Optional second API key; if set, documents are pushed again with it.
+        SECONDARY_API_KEY: Optional second API key; if set, documents are pushed again with it.
         SOURCE: Source identifier for articles - all created articles will
             have this source value.
         TIMEOUT: Request timeout in seconds.
@@ -26,7 +26,7 @@ class DecagonSettings(Settings):
     Environment Variables (with DECAGONKBSTEP prefix):
         DECAGONKBSTEP__API_URL: Decagon API base URL
         DECAGONKBSTEP__API_KEY: API key for authentication
-        DECAGONKBSTEP__API_KEY_OREO: Optional second API key for a second push
+        DECAGONKBSTEP__SECONDARY_API_KEY: Optional second API key for a second push
         DECAGONKBSTEP__SOURCE: Source identifier for articles
         DECAGONKBSTEP__TIMEOUT: Request timeout in seconds
         DECAGONKBSTEP__PUSH_ENABLED: Whether to push documents to Decagon (default: True)
@@ -40,7 +40,7 @@ class DecagonSettings(Settings):
         default=None,
         description="API key for authentication with Decagon (required when PUSH_ENABLED is True)",
     )
-    API_KEY_OREO: SecretStr | None = Field(
+    SECONDARY_API_KEY: SecretStr | None = Field(
         default=None,
         description="Optional second API key. When set, all documents are pushed a second time using this key",
     )

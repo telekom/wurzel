@@ -383,7 +383,7 @@ def _ok_response(payload: dict) -> MagicMock:
 @pytest.fixture
 def two_key_step(decagon_env):
     """Create a step with primary and secondary API key and one mocked session per key."""
-    decagon_env.set("API_KEY_OREO", "secondary-api-key")
+    decagon_env.set("SECONDARY_API_KEY", "secondary-api-key")
     primary, secondary = MagicMock(), MagicMock()
     with patch("wurzel.steps.decagon.step.requests.Session", side_effect=[primary, secondary]):
         step = DecagonKnowledgeBaseStep()
@@ -392,7 +392,7 @@ def two_key_step(decagon_env):
 
 
 class TestSecondaryApiKey:
-    """Tests for the optional second push with API_KEY_OREO."""
+    """Tests for the optional second push with SECONDARY_API_KEY."""
 
     def test_sessions_use_their_own_key(self, two_key_step):
         _, primary, secondary = two_key_step
