@@ -162,16 +162,11 @@ class MarkdownTableSplitterUtil:
         """
         return len(self.tokenizer.encode(make_row(cells)))
 
-    # pylint: disable=too-many-positional-arguments
-    def _slice_long_row(
-        self,
-        row_cells: list[str],
-        header_cells: list[str],
-        sep_cells: list[str],
-        header_line: str,
-        sep_line: str,
-    ) -> None:  # pylint: enable=too-many-positional-arguments
+    def _slice_long_row(self, row_cells: list[str], header_cells: list[str], sep_cells: list[str]) -> None:
         """Split an oversized table row at column boundaries.
+
+        Each slice is emitted as its own chunk, with the header cells of its own
+        columns (if headers are repeated).
 
         Side-effects:
             * Extends/clears buffer.
@@ -181,18 +176,17 @@ class MarkdownTableSplitterUtil:
             row_cells (list[str]): The row cells to split.
             header_cells (list[str]): The header cells.
             sep_cells (list[str]): The separator cells.
-            header_line (str): The full header line.
-            sep_line (str): The full separator line.
 
         """
         col_idx = 0
         while col_idx < len(row_cells):
+            start_idx = col_idx
             slice_cells: list[str] = []
 
             # Grow slice until adding another column would overflow the budget.
             while col_idx < len(row_cells):
                 tentative = slice_cells + [row_cells[col_idx]]
-                total_tok = self._calculate_slice_budget(tentative, header_cells, sep_cells)
+                total_tok = self._calculate_slice_budget(tentative, header_cells, sep_cells, start_idx)
 
                 if total_tok > self.token_limit and slice_cells:
                     break
@@ -200,19 +194,10 @@ class MarkdownTableSplitterUtil:
                 col_idx += 1
 
             # Render and emit the slice
-            self._render_table_slice(slice_cells, header_cells, sep_cells)
+            self._render_table_slice(slice_cells, header_cells, sep_cells, start_idx)
             self._flush_buffer()
 
-            # Prepare for next slice
-            if col_idx < len(row_cells) and self.repeat_header_row:
-                self.buf.extend([header_line, sep_line])
-                # Update buf_tok for the next iteration
-                self.buf_tok = len(self.tokenizer.encode(header_line + sep_line))
-            else:
-                self.buf.clear()
-                self.buf_tok = 0
-
-    def _calculate_slice_budget(self, tentative_cells: list[str], header_cells: list[str], sep_cells: list[str]) -> int:
+    def _calculate_slice_budget(self, tentative_cells: list[str], header_cells: list[str], sep_cells: list[str], start_idx: int = 0) -> int:
         """Calculate token budget for a table slice.
 
         Args:
@@ -222,6 +207,8 @@ class MarkdownTableSplitterUtil:
                 The header cells.
             sep_cells : list[str]
                 The separator cells.
+            start_idx : int
+                Index of the first column of the slice in the full row.
 
         Returns:
             int: Total token count for this slice including headers if needed.
@@ -231,13 +218,14 @@ class MarkdownTableSplitterUtil:
         header_slice_tok = 0
 
         if self.repeat_header_row:
-            header_slice_tok = self._count_row_tokens(header_cells[: len(tentative_cells)]) + self._count_row_tokens(
-                sep_cells[: len(tentative_cells)]
+            end_idx = start_idx + len(tentative_cells)
+            header_slice_tok = self._count_row_tokens(header_cells[start_idx:end_idx]) + self._count_row_tokens(
+                sep_cells[start_idx:end_idx]
             )
 
         return header_slice_tok + slice_tok
 
-    def _render_table_slice(self, slice_cells: list[str], header_cells: list[str], sep_cells: list[str]) -> None:
+    def _render_table_slice(self, slice_cells: list[str], header_cells: list[str], sep_cells: list[str], start_idx: int = 0) -> None:
         """Render a table slice to the buffer.
 
         Args:
@@ -247,18 +235,22 @@ class MarkdownTableSplitterUtil:
                 The header cells.
             sep_cells : list[str]
                 The separator cells.
+            start_idx : int
+                Index of the first column of the slice in the full row, so the slice
+                gets the header cells of its own columns.
 
         """
         if self.repeat_header_row:
-            self.buf.extend(
-                [
-                    make_row(header_cells[: len(slice_cells)]),
-                    make_row(sep_cells[: len(slice_cells)]),
-                    make_row(slice_cells),
-                ]
-            )
+            end_idx = start_idx + len(slice_cells)
+            lines = [
+                make_row(header_cells[start_idx:end_idx]),
+                make_row(sep_cells[start_idx:end_idx]),
+                make_row(slice_cells),
+            ]
         else:
-            self.buf.append(make_row(slice_cells))
+            lines = [make_row(slice_cells)]
+        self.buf.extend(lines)
+        self.buf_tok += len(self.tokenizer.encode("".join(lines)))
 
     def _process_table(self, lines: list[str], start_idx: int) -> int:
         """Process a whole Markdown table, returning new index.
@@ -285,7 +277,7 @@ class MarkdownTableSplitterUtil:
 
         return self._process_table_rows(lines, start_idx + 2, header_line, sep_line, header_cells, sep_cells, header_tok)
 
-    def _process_table_rows(
+    def _process_table_rows(  # pylint: disable=too-many-positional-arguments
         self,
         lines: list[str],
         start_row_idx: int,
@@ -318,6 +310,9 @@ class MarkdownTableSplitterUtil:
 
         """
         i = start_row_idx
+        # Set after an oversized row was sliced: the buffer is empty and the next
+        # row needs the header again (if headers are repeated).
+        need_header = False
 
         while i < len(lines) and "|" in lines[i]:
             row_line = lines[i]
@@ -325,32 +320,34 @@ class MarkdownTableSplitterUtil:
             row_tok = self._count_row_tokens(row_cells)
 
             # Row fits current buffer
-            if self.buf_tok + row_tok <= self.token_limit:
+            if not need_header and self.buf_tok + row_tok <= self.token_limit:
                 self.buf.append(row_line)
                 self.buf_tok += row_tok
                 i += 1
                 continue
 
-            # Row does not fit
+            # Oversized row: slice into columns. Each slice carries the header
+            # cells of its own columns, so the full header is not added here.
+            if row_tok > self.token_limit:
+                if self.repeat_header_row and self.buf[-2:] == [header_line, sep_line]:
+                    # Drop a header that has no rows yet instead of emitting it alone.
+                    del self.buf[-2:]
+                    self.buf_tok -= header_tok
+                self._flush_buffer()
+                self._slice_long_row(row_cells, header_cells, sep_cells)
+                need_header = self.repeat_header_row
+                i += 1
+                continue
+
+            # Row does not fit (or follows a sliced row): start a new chunk
             self._flush_buffer()
+            need_header = False
             if self.repeat_header_row:
                 self.buf.extend([header_line, sep_line])
                 self.buf_tok = header_tok
-
-            # Oversized row: slice into columns.
-            if row_tok > self.token_limit:
-                self._slice_long_row(
-                    row_cells,
-                    header_cells,
-                    sep_cells,
-                    header_line,
-                    sep_line,
-                )
-                i += 1
-            else:
-                self.buf.append(row_line)
-                self.buf_tok += row_tok
-                i += 1
+            self.buf.append(row_line)
+            self.buf_tok += row_tok
+            i += 1
 
         return i
 
