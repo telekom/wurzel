@@ -135,6 +135,32 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
                 return f"{e.response.status_code}: {e.response.text or str(e)}"
         return str(e)
 
+    def _push_to_all_targets(
+        self,
+        inpt: list[MarkdownDataContract],
+    ) -> None:
+        """Push documents to all configured Decagon targets."""
+        targets = [("primary", self._session)]
+
+        if self._secondary_session is not None:
+            targets.append(("secondary", self._secondary_session))
+
+        failed_targets = []
+
+        for name, session in targets:
+            if session is None:
+                raise StepFailed("Decagon session is not initialized")
+
+            success_count, failed_count = self._push_documents(session, inpt)
+
+            log.info(f"Completed ({name} key): {success_count} succeeded, {failed_count} failed")
+
+            if failed_count > 0 and success_count == 0:
+                failed_targets.append((name, failed_count))
+
+        if failed_targets:
+            raise StepFailed("; ".join(f"All {count} chunks failed to create in Decagon ({name} key)" for name, count in failed_targets))
+
     def run(self, inpt: list[MarkdownDataContract]) -> list[MarkdownDataContract]:
         """Push markdown documents to Decagon Knowledge Base and return them unchanged."""
         if not self.settings.PUSH_ENABLED:
@@ -147,22 +173,7 @@ class DecagonKnowledgeBaseStep(TypedStep[DecagonSettings, list[MarkdownDataContr
 
         log.info(f"Processing {len(inpt)} documents for Decagon (source: {self.settings.SOURCE})")
 
-        targets = [("primary", self._session)]
-        if self._secondary_session is not None:
-            targets.append(("secondary", self._secondary_session))
-
-        # Push to every target even if an earlier one failed, then raise once at the end.
-        failed_targets = []
-        for name, session in targets:
-            if session is None:
-                raise StepFailed("Decagon session is not initialized")
-            success_count, failed_count = self._push_documents(session, inpt)
-            log.info(f"Completed ({name} key): {success_count} succeeded, {failed_count} failed")
-            if failed_count > 0 and success_count == 0:
-                failed_targets.append((name, failed_count))
-
-        if failed_targets:
-            raise StepFailed("; ".join(f"All {count} chunks failed to create in Decagon ({name} key)" for name, count in failed_targets))
+        self._push_to_all_targets(inpt)
 
         return inpt
 
